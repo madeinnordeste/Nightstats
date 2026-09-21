@@ -14,19 +14,23 @@ class Nightstats
     private int $minGlucose;
     private int $maxGlucose;
 
-    public function __construct(string $domain, int $minGlucose = 70, int $maxGlucose = 180)
-    {
+    public function __construct(
+        string $domain,
+        int $minGlucose = 70,
+        int $maxGlucose = 180,
+        ?Client $httpClient = null
+    ) {
         $domain = rtrim($domain, '/');
         $this->validateDomain($domain);
         $this->validateGlucoseRange($minGlucose, $maxGlucose);
 
-        $this->httpClient = new Client();
+        $this->httpClient = $httpClient ?? new Client();
         $this->sgvUrl = $domain . '/api/v1/entries/sgv.json';
         $this->treatmentsUrl = $domain . '/api/v1/treatments.json';
         $this->minGlucose = $minGlucose;
         $this->maxGlucose = $maxGlucose;
     }
-
+ 
     private function validateDomain(string $domain): void
     {
         if (empty(trim($domain))) {
@@ -57,11 +61,22 @@ class Nightstats
         }
     }
 
+    /**
+     * @param int $days Number of days to analyze (must be >= 1)
+     * @param bool $includeTreatments Whether to include insulin data
+     * @return array Statistics result
+     * @throws \InvalidArgumentException If days < 1 or insufficient data
+     * @throws \RuntimeException If API error or no data
+     */
     public function getStats(int $days = 14, bool $includeTreatments = false): array
     {
+        if ($days < 1) {
+            throw new \InvalidArgumentException("days must be greater than or equal to 1");
+        }
+
         [$start, $end] = $this->getDateRange($days);
 
-        $glucoseData = $this->fetchGlucoseData($days);
+        $glucoseData = $this->fetchGlucoseData($start, $end, $days);
         $glucoseExtracted = $this->extractGlucoseData($glucoseData);
         $stats = $this->calculateStatistics($glucoseExtracted['values']);
         $agp = $this->calculateAgp($glucoseExtracted['byHour']);
@@ -78,7 +93,7 @@ class Nightstats
         ];
 
         if ($includeTreatments) {
-            $treatmentsData = $this->fetchTreatmentsData($days);
+            $treatmentsData = $this->fetchTreatmentsData($start, $end);
             $treatments = $this->extractTreatmentsData($treatmentsData);
             $result['treatments'] = $treatments;
         }
@@ -86,12 +101,8 @@ class Nightstats
         return $result;
     }
 
-
-
-    private function fetchGlucoseData(int $days): array
+    private function fetchGlucoseData(\DateTimeInterface $start, \DateTimeInterface $end, int $days): array
     {
-        [$start, $end] = $this->getDateRange($days);
-
         $count = $days * 300;
 
         $url = $this->sgvUrl
@@ -113,12 +124,14 @@ class Nightstats
     {
         try {
             $response = $this->httpClient->get($url);
+            $statusCode = $response->getStatusCode();
+
+            if ($statusCode !== 200) {
+                throw new \RuntimeException("Error fetching API data: HTTP {$statusCode}");
+            }
+
             $body = $response->getBody()->getContents();
             $data = json_decode($body, true);
-
-            if ($response->getStatusCode() !== 200) {
-                throw new \RuntimeException("Error fetching API data: HTTP " . $response->getStatusCode());
-            }
 
             if (empty($data)) {
                 throw new \RuntimeException("No data returned from API");
@@ -148,7 +161,7 @@ class Nightstats
             }
 
             $values[] = $glucose;
-            $hour = (int)date('H', strtotime($item['dateString']));
+            $hour = (int)$this->getHourFromDateString($item['dateString']);
             $byHour[$hour][] = $glucose;
         }
 
@@ -167,9 +180,19 @@ class Nightstats
         $sd = $stat->stdev();
         $cv = $stat->coefficientOfVariation() ?? ($sd / $mean) * 100;
 
-        $tir = count(array_filter($values, fn($v) => $v >= $this->minGlucose && $v <= $this->maxGlucose));
-        $tbr = count(array_filter($values, fn($v) => $v < $this->minGlucose));
-        $tar = count(array_filter($values, fn($v) => $v > $this->maxGlucose));
+        $tir = 0;
+        $tbr = 0;
+        $tar = 0;
+
+        foreach ($values as $v) {
+            if ($v < $this->minGlucose) {
+                $tbr++;
+            } elseif ($v > $this->maxGlucose) {
+                $tar++;
+            } else {
+                $tir++;
+            }
+        }
 
         return [
             'count' => $count,
@@ -182,7 +205,6 @@ class Nightstats
         ];
     }
 
-    //Ambulatory Glucose Profile
     private function calculateAgp(array $byHour): array
     {
         $agp = [];
@@ -208,10 +230,8 @@ class Nightstats
         return $agp;
     }
 
-    private function fetchTreatmentsData(int $days = 14): array
+    private function fetchTreatmentsData(\DateTimeInterface $start, \DateTimeInterface $end): array
     {
-        [$start, $end] = $this->getDateRange($days);
-
         $url = $this->treatmentsUrl
             . '?find[created_at][$gte]=' . $start->format('Y-m-d\TH:i:s\Z')
             . '&find[created_at][$lte]=' . $end->format('Y-m-d\TH:i:s\Z');
@@ -236,8 +256,8 @@ class Nightstats
                 continue;
             }
 
-            $date = date('Y-m-d', strtotime($item['sysTime']));
-            $hour = (int)date('H', strtotime($item['sysTime']));
+            $date = $this->getDateFromTimeString($item['sysTime']);
+            $hour = (int)$this->getHourFromTimeString($item['sysTime']);
 
             $insulinValues[] = $insulin;
             $insulinByDate[$date][] = $insulin;
@@ -252,5 +272,20 @@ class Nightstats
             'byDate' => $insulinByDate,
             'byHour' => $insulinByHour,
         ];
+    }
+
+    private function getHourFromDateString(string $dateString): int
+    {
+        return (int)\DateTimeImmutable::createFromFormat('Y-m-d\TH:i:s', $dateString)->format('H');
+    }
+
+    private function getHourFromTimeString(string $timeString): int
+    {
+        return (int)\DateTimeImmutable::createFromFormat('Y-m-d\TH:i:s', $timeString)->format('H');
+    }
+
+    private function getDateFromTimeString(string $timeString): string
+    {
+        return \DateTimeImmutable::createFromFormat('Y-m-d\TH:i:s', $timeString)->format('Y-m-d');
     }
 }

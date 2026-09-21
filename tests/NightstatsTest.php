@@ -11,34 +11,13 @@ use ReflectionClass;
 
 class NightstatsTest extends TestCase
 {
-    private function createNightstatsWithMockClient(string $domain, ?Client $client = null): Nightstats
-    {
-        $reflection = new ReflectionClass(Nightstats::class);
-        $instance = $reflection->newInstanceWithoutConstructor();
-
-        $domain = rtrim($domain, '/');
-        
-        $sgvUrlProp = $reflection->getProperty('sgvUrl');
-        $sgvUrlProp->setAccessible(true);
-        $sgvUrlProp->setValue($instance, $domain . '/api/v1/entries/sgv.json');
-
-        $treatmentsUrlProp = $reflection->getProperty('treatmentsUrl');
-        $treatmentsUrlProp->setAccessible(true);
-        $treatmentsUrlProp->setValue($instance, $domain . '/api/v1/treatments.json');
-
-        $minGlucoseProp = $reflection->getProperty('minGlucose');
-        $minGlucoseProp->setAccessible(true);
-        $minGlucoseProp->setValue($instance, 70);
-
-        $maxGlucoseProp = $reflection->getProperty('maxGlucose');
-        $maxGlucoseProp->setAccessible(true);
-        $maxGlucoseProp->setValue($instance, 180);
-
-        $httpClientProp = $reflection->getProperty('httpClient');
-        $httpClientProp->setAccessible(true);
-        $httpClientProp->setValue($instance, $client ?? $this->createMock(Client::class));
-
-        return $instance;
+    private function createNightstatsWithMockClient(
+        string $domain,
+        ?Client $client = null,
+        int $minGlucose = 70,
+        int $maxGlucose = 180
+    ): Nightstats {
+        return new Nightstats($domain, $minGlucose, $maxGlucose, $client ?? $this->createMock(Client::class));
     }
 
     public function testConstructorValidDomain(): void
@@ -132,7 +111,7 @@ class NightstatsTest extends TestCase
     public function testGetStatsReturnsCorrectStructure(): void
     {
         $glucoseData = $this->generateGlucoseData(50);
-        
+
         $mockClient = $this->createMock(Client::class);
         $mockClient->method('get')
             ->willReturnCallback(function ($url) use ($glucoseData) {
@@ -159,7 +138,7 @@ class NightstatsTest extends TestCase
     {
         $glucoseData = $this->generateGlucoseData(50);
         $treatmentsData = $this->generateTreatmentsData();
-        
+
         $mockClient = $this->createMock(Client::class);
         $mockClient->method('get')
             ->willReturnCallback(function ($url) use ($glucoseData, $treatmentsData) {
@@ -184,7 +163,7 @@ class NightstatsTest extends TestCase
     public function testGetStatsCalculatesGlucoseStatisticsCorrectly(): void
     {
         $glucoseData = $this->generateGlucoseData(100, 120);
-        
+
         $mockClient = $this->createMock(Client::class);
         $mockClient->method('get')
             ->willReturnCallback(function ($url) use ($glucoseData) {
@@ -214,7 +193,7 @@ class NightstatsTest extends TestCase
             ['sgv' => 60, 'dateString' => '2024-01-15T13:00:00'],
             ['sgv' => 200, 'dateString' => '2024-01-15T14:00:00'],
         ];
-        
+
         $mockClient = $this->createMock(Client::class);
         $mockClient->method('get')
             ->willReturnCallback(function ($url) use ($glucoseData) {
@@ -240,7 +219,7 @@ class NightstatsTest extends TestCase
             ['sgv' => 150, 'no_date' => '2024-01-15T14:00:00'],
             ['sgv' => 120, 'dateString' => '2024-01-15T10:30:00'],
         ];
-        
+
         $mockClient = $this->createMock(Client::class);
         $mockClient->method('get')
             ->willReturn(new Response(200, [], json_encode($data)));
@@ -259,7 +238,7 @@ class NightstatsTest extends TestCase
             ['sgv' => 120, 'dateString' => '2024-01-15T11:30:00'],
             ['sgv' => 130, 'dateString' => '2024-01-15T11:45:00'],
         ];
-        
+
         $mockClient = $this->createMock(Client::class);
         $mockClient->method('get')
             ->willReturn(new Response(200, [], json_encode($data)));
@@ -278,7 +257,7 @@ class NightstatsTest extends TestCase
             ['sgv' => 100, 'dateString' => '2024-01-15T10:30:00'],
             ['sgv' => 110, 'dateString' => '2024-01-15T10:45:00'],
         ];
-        
+
         $mockClient = $this->createMock(Client::class);
         $mockClient->method('get')
             ->willReturn(new Response(200, [], json_encode($data)));
@@ -300,7 +279,7 @@ class NightstatsTest extends TestCase
             ['sgv' => 90, 'dateString' => '2024-01-15T08:30:00'],
             ['sgv' => 95, 'dateString' => '2024-01-15T08:45:00'],
         ];
-        
+
         $mockClient = $this->createMock(Client::class);
         $mockClient->method('get')
             ->willReturn(new Response(200, [], json_encode($data)));
@@ -315,7 +294,7 @@ class NightstatsTest extends TestCase
     public function testCalculateAgpContainsCorrectKeys(): void
     {
         $data = $this->generateGlucoseData(10, 100);
-        
+
         $mockClient = $this->createMock(Client::class);
         $mockClient->method('get')
             ->willReturn(new Response(200, [], json_encode($data)));
@@ -339,13 +318,9 @@ class NightstatsTest extends TestCase
 
         $nightstats = $this->createNightstatsWithMockClient('https://example.com', $mockClient);
 
-        $reflection = new ReflectionClass($nightstats);
-        $method = $reflection->getMethod('getStats');
-        $method->setAccessible(true);
-
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('Error fetching API data');
-        $method->invoke($nightstats);
+        $nightstats->getStats(14);
     }
 
     public function testFetchDataThrowsExceptionOnEmptyResponse(): void
@@ -356,13 +331,9 @@ class NightstatsTest extends TestCase
 
         $nightstats = $this->createNightstatsWithMockClient('https://example.com', $mockClient);
 
-        $reflection = new ReflectionClass($nightstats);
-        $method = $reflection->getMethod('getStats');
-        $method->setAccessible(true);
-
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('No data returned from API');
-        $method->invoke($nightstats);
+        $nightstats->getStats(14);
     }
 
     public function testFetchDataThrowsExceptionOnGuzzleException(): void
@@ -376,22 +347,14 @@ class NightstatsTest extends TestCase
 
         $nightstats = $this->createNightstatsWithMockClient('https://example.com', $mockClient);
 
-        $reflection = new ReflectionClass($nightstats);
-        $method = $reflection->getMethod('getStats');
-        $method->setAccessible(true);
-
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('HTTP request error');
-        $method->invoke($nightstats);
+        $nightstats->getStats(14);
     }
 
     public function testCalculateStatisticsThrowsExceptionOnEmptyValues(): void
     {
-        $mockClient = $this->createMock(Client::class);
-        $mockClient->method('get')
-            ->willReturn(new Response(200, [], json_encode([])));
-
-        $nightstats = $this->createNightstatsWithMockClient('https://example.com', $mockClient);
+        $nightstats = $this->createNightstatsWithMockClient('https://example.com');
 
         $reflection = new ReflectionClass($nightstats);
         $method = $reflection->getMethod('calculateStatistics');
@@ -412,9 +375,9 @@ class NightstatsTest extends TestCase
             ['insulin' => 3.0, 'no_time' => '2024-01-15T14:00:00'],
             ['insulin' => 4.0, 'sysTime' => '2024-01-15T15:00:00'],
         ];
-        
+
         $glucoseData = $this->generateGlucoseData(50);
-        
+
         $mockClient = $this->createMock(Client::class);
         $mockClient->method('get')
             ->willReturnCallback(function ($url) use ($data, $glucoseData) {
@@ -440,9 +403,9 @@ class NightstatsTest extends TestCase
             ['insulin' => 3.0, 'sysTime' => '2024-01-15T10:45:00'],
             ['insulin' => 4.0, 'sysTime' => '2024-01-16T11:30:00'],
         ];
-        
+
         $glucoseData = $this->generateGlucoseData(50);
-        
+
         $mockClient = $this->createMock(Client::class);
         $mockClient->method('get')
             ->willReturnCallback(function ($url) use ($data, $glucoseData) {
@@ -471,9 +434,9 @@ class NightstatsTest extends TestCase
             ['insulin' => 5.0, 'sysTime' => '2024-01-15T10:30:00'],
             ['insulin' => 3.0, 'sysTime' => '2024-01-17T09:30:00'],
         ];
-        
+
         $glucoseData = $this->generateGlucoseData(50);
-        
+
         $mockClient = $this->createMock(Client::class);
         $mockClient->method('get')
             ->willReturnCallback(function ($url) use ($data, $glucoseData) {
@@ -517,7 +480,7 @@ class NightstatsTest extends TestCase
     {
         $glucoseData = $this->generateGlucoseData(10);
         $capturedUrl = null;
-        
+
         $mockClient = $this->createMock(Client::class);
         $mockClient->method('get')
             ->willReturnCallback(function ($url) use (&$capturedUrl, $glucoseData) {
@@ -528,9 +491,12 @@ class NightstatsTest extends TestCase
         $nightstats = $this->createNightstatsWithMockClient('https://example.com', $mockClient);
 
         $reflection = new ReflectionClass($nightstats);
+        $getDateRange = $reflection->getMethod('getDateRange');
+        $getDateRange->setAccessible(true);
+        [$start, $end] = $getDateRange->invoke($nightstats, 14);
         $method = $reflection->getMethod('fetchGlucoseData');
         $method->setAccessible(true);
-        $method->invoke($nightstats, 14);
+        $method->invoke($nightstats, $start, $end, 14);
 
         $this->assertStringContainsString('/api/v1/entries/sgv.json', $capturedUrl);
         $this->assertStringContainsString('find[dateString]', $capturedUrl);
@@ -541,7 +507,7 @@ class NightstatsTest extends TestCase
     {
         $treatmentsData = $this->generateTreatmentsData();
         $capturedUrl = null;
-        
+
         $mockClient = $this->createMock(Client::class);
         $mockClient->method('get')
             ->willReturnCallback(function ($url) use (&$capturedUrl, $treatmentsData) {
@@ -552,9 +518,12 @@ class NightstatsTest extends TestCase
         $nightstats = $this->createNightstatsWithMockClient('https://example.com', $mockClient);
 
         $reflection = new ReflectionClass($nightstats);
+        $getDateRange = $reflection->getMethod('getDateRange');
+        $getDateRange->setAccessible(true);
+        [$start, $end] = $getDateRange->invoke($nightstats, 14);
         $method = $reflection->getMethod('fetchTreatmentsData');
         $method->setAccessible(true);
-        $method->invoke($nightstats, 14);
+        $method->invoke($nightstats, $start, $end);
 
         $this->assertStringContainsString('/api/v1/treatments.json', $capturedUrl);
         $this->assertStringContainsString('find[created_at]', $capturedUrl);
@@ -563,7 +532,7 @@ class NightstatsTest extends TestCase
     public function testGetStatsWithDifferentDaysParameter(): void
     {
         $glucoseData = $this->generateGlucoseData(50);
-        
+
         $mockClient = $this->createMock(Client::class);
         $mockClient->method('get')
             ->willReturnCallback(function ($url) use ($glucoseData) {
@@ -579,7 +548,7 @@ class NightstatsTest extends TestCase
     public function testGetStatsWithoutTreatmentsDoesNotIncludeTreatments(): void
     {
         $glucoseData = $this->generateGlucoseData(50);
-        
+
         $mockClient = $this->createMock(Client::class);
         $mockClient->method('get')
             ->willReturnCallback(function ($url) use ($glucoseData) {
@@ -601,7 +570,7 @@ class NightstatsTest extends TestCase
             ['sgv' => 100, 'dateString' => '2024-01-15T10:00:00'],
             ['sgv' => 110, 'dateString' => '2024-01-15T11:00:00'],
         ];
-        
+
         $mockClient = $this->createMock(Client::class);
         $mockClient->method('get')
             ->willReturn(new Response(200, [], json_encode($data)));
@@ -620,7 +589,7 @@ class NightstatsTest extends TestCase
             ['sgv' => 90, 'dateString' => '2024-01-15T10:00:00'],
             ['sgv' => 110, 'dateString' => '2024-01-15T11:00:00'],
         ];
-        
+
         $mockClient = $this->createMock(Client::class);
         $mockClient->method('get')
             ->willReturn(new Response(200, [], json_encode($data)));
@@ -640,7 +609,7 @@ class NightstatsTest extends TestCase
             ['sgv' => 120, 'dateString' => '2024-01-15T09:30:00'],
             ['sgv' => 130, 'dateString' => '2024-01-15T09:45:00'],
         ];
-        
+
         $mockClient = $this->createMock(Client::class);
         $mockClient->method('get')
             ->willReturn(new Response(200, [], json_encode($data)));
@@ -661,15 +630,93 @@ class NightstatsTest extends TestCase
         $sgvUrlProp = $reflection->getProperty('sgvUrl');
         $sgvUrlProp->setAccessible(true);
         $sgvUrl = $sgvUrlProp->getValue($nightstats);
-        
+
         $this->assertStringEndsNotWith('//', $sgvUrl);
+    }
+
+    public function testGetStatsThrowsExceptionForInvalidDays(): void
+    {
+        $glucoseData = $this->generateGlucoseData(10);
+        $mockClient = $this->createMock(Client::class);
+        $mockClient->method('get')
+            ->willReturn(new Response(200, [], json_encode($glucoseData)));
+
+        $nightstats = $this->createNightstatsWithMockClient('https://example.com', $mockClient);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('days must be greater than or equal to 1');
+        $nightstats->getStats(0);
+    }
+
+    public function testGetStatsThrowsExceptionForNegativeDays(): void
+    {
+        $glucoseData = $this->generateGlucoseData(10);
+        $mockClient = $this->createMock(Client::class);
+        $mockClient->method('get')
+            ->willReturn(new Response(200, [], json_encode($glucoseData)));
+
+        $nightstats = $this->createNightstatsWithMockClient('https://example.com', $mockClient);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('days must be greater than or equal to 1');
+        $nightstats->getStats(-1);
+    }
+
+    public function testFetchDataChecksStatusCodeBeforeReadingBody(): void
+    {
+        $mockClient = $this->createMock(Client::class);
+        $mockClient->method('get')
+            ->willReturn(new Response(500, [], 'Internal Server Error'));
+
+        $nightstats = $this->createNightstatsWithMockClient('https://example.com', $mockClient);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Error fetching API data');
+        $nightstats->getStats(14);
+    }
+
+    public function testGlucoseDataWithAllInvalidEntriesThrowsException(): void
+    {
+        $data = [
+            ['sgv' => 0, 'dateString' => '2024-01-15T10:00:00'],
+            ['sgv' => -5, 'dateString' => '2024-01-15T11:00:00'],
+            ['dateString' => '2024-01-15T12:00:00'],
+        ];
+
+        $mockClient = $this->createMock(Client::class);
+        $mockClient->method('get')
+            ->willReturn(new Response(200, [], json_encode($data)));
+
+        $nightstats = $this->createNightstatsWithMockClient('https://example.com', $mockClient);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Insufficient data for analysis');
+        $nightstats->getStats(14);
+    }
+
+    public function testCountParameterIsIncludedInUrl(): void
+    {
+        $glucoseData = $this->generateGlucoseData(10);
+        $capturedUrl = null;
+
+        $mockClient = $this->createMock(Client::class);
+        $mockClient->method('get')
+            ->willReturnCallback(function ($url) use (&$capturedUrl, $glucoseData) {
+                $capturedUrl = $url;
+                return new Response(200, [], json_encode($glucoseData));
+            });
+
+        $nightstats = $this->createNightstatsWithMockClient('https://example.com', $mockClient);
+        $nightstats->getStats(14);
+
+        $this->assertStringContainsString('count=4200', $capturedUrl);
     }
 
     private function generateGlucoseData(int $count, int $baseValue = 100): array
     {
         $data = [];
         $baseDate = new \DateTime('2024-01-15');
-        
+
         for ($i = 0; $i < $count; $i++) {
             $date = clone $baseDate;
             $date->modify("-{$i} minutes");
@@ -678,7 +725,7 @@ class NightstatsTest extends TestCase
                 'dateString' => $date->format('Y-m-d\TH:i:s'),
             ];
         }
-        
+
         return $data;
     }
 
